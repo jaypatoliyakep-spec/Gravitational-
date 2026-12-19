@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#030407">
+<title>HORIZON — Gravitational Lensing Window</title>
+<style>
+:root{--bg:#030407;--glass:rgba(10,14,22,0.58);--line:rgba(255,255,255,0.16);--text:#eef2f7;--muted:#9aa6b8;--gold:#f4c98a;--cyan:#8ee6e0}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#camVideo{display:none}
+header{position:fixed;top:0;left:0;right:0;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;pointer-events:none;z-index:4}
+.brand{font-size:12px;font-weight:800;letter-spacing:.32em;text-shadow:0 2px 14px #000}
+.brand small{display:block;font-size:8px;letter-spacing:.18em;color:var(--muted);font-weight:500;margin-top:3px}
+.pill{display:flex;align-items:center;gap:7px;padding:7px 11px;border-radius:99px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(12px);font-size:9px;letter-spacing:.12em;color:#d6e0ec}
+.dot{width:7px;height:7px;border-radius:50%;background:#6b7688;box-shadow:0 0 10px currentColor}
+.dot.live{background:#7cebc2;color:#7cebc2}
+.dot.warn{background:#f2b866;color:#f2b866}
+#hint{position:fixed;top:64px;left:50%;transform:translateX(-50%);max-width:calc(100vw - 24px);text-align:center;font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:#dce6f2;background:rgba(5,8,14,0.62);border:1px solid rgba(255,255,255,0.12);padding:6px 12px;border-radius:99px;backdrop-filter:blur(10px);pointer-events:none;z-index:4}
+#hud{position:fixed;bottom:0;left:0;right:0;padding:12px 12px calc(12px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:8px;background:linear-gradient(0deg,rgba(3,4,7,0.88),rgba(3,4,7,0));z-index:4;pointer-events:none}
+.row{display:flex;justify-content:center;align-items:center;gap:7px;flex-wrap:wrap;pointer-events:auto}
+button{border:1px solid var(--line);background:var(--glass);color:var(--text);backdrop-filter:blur(14px);border-radius:11px;padding:9px 12px;font:inherit;font-size:10px;letter-spacing:.08em;cursor:pointer;transition:.16s}
+button:hover{border-color:rgba(244,201,138,0.65);background:rgba(24,30,42,0.78)}
+button.primary{background:linear-gradient(135deg,#f4c98a,#d69a52);color:#140e06;border-color:#ffe0b2;font-weight:800}
+button.active{border-color:var(--cyan);color:var(--cyan);background:rgba(142,230,224,0.14)}
+button:disabled{opacity:.55;cursor:wait}
+.sliders{display:flex;align-items:center;gap:12px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(12px);border-radius:12px;padding:7px 12px;pointer-events:auto;max-width:calc(100vw - 24px)}
+.sl{display:flex;align-items:center;gap:6px;font-size:9px;letter-spacing:.1em;color:var(--muted)}
+.sl input{width:76px;accent-color:var(--gold)}
+#toast{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(8,11,18,0.85);border:1px solid var(--line);padding:10px 15px;border-radius:12px;font-size:10px;letter-spacing:.14em;opacity:0;pointer-events:none;transition:.2s;z-index:8}
+#camPip{position:fixed;right:12px;top:64px;width:96px;aspect-ratio:3/4;border-radius:12px;overflow:hidden;border:1px solid rgba(244,201,138,0.45);background:#000;display:none;z-index:5;box-shadow:0 12px 30px rgba(0,0,0,0.6)}
+#pipCanvas{width:100%;height:100%;display:block;transform:scaleX(-1)}
+@media(min-width:720px){#camPip{width:136px;aspect-ratio:4/3}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<video id="camVideo" autoplay muted playsinline></video>
+
+<header>
+  <div class="brand">HORIZON<small>GRAVITATIONAL LENSING WINDOW</small></div>
+  <div class="pill"><i class="dot" id="dot"></i><span id="status">DEEP SPACE · TOUCH</span></div>
+</header>
+
+<div id="hint">DRAG OR TOUCH TO BEND SPACETIME · ENABLE CAMERA FOR HAND GRAVITY</div>
+
+<div id="camPip"><canvas id="pipCanvas"></canvas></div>
+
+<div id="hud">
+  <div class="sliders">
+    <label class="sl">MASS <input id="mass" type="range" min="15" max="140" value="65"></label>
+    <label class="sl">DISK <input id="disk" type="range" min="0" max="100" value="72"></label>
+  </div>
+  <div class="row">
+    <button class="primary" id="camBtn">◎ ENABLE HAND + LENS</button>
+    <button id="bgBtn" class="active">🌌 STARFIELD</button>
+    <button id="flipBtn">⇄ CAMERA</button>
+    <button id="twinBtn">∞ TWIN HOLE</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const canvas = $('#gl');
+const gl = canvas.getContext('webgl', { antialias: true, powerPreference: 'high-performance' });
+const video = $('#camVideo');
+const pipCanvas = $('#pipCanvas');
+const pipCtx = pipCanvas.getContext('2d');
+
+const toast = msg => {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.style.opacity = 1;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.style.opacity = 0, 1400);
+};
+
+if (!gl) {
+  toast('WEBGL NOT SUPPORTED ON THIS DEVICE');
+}
+
+const VERT = `
+attribute vec2 aPos;
+varying vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+const FRAG = `
+precision highp float;
+varying vec2 vUv;
+
+uniform vec2 uRes;
+uniform float uTime;
+uniform vec2 uHole1;
+uniform vec2 uHole2;
+uniform float uMass1;
+uniform float uMass2;
+uniform float uDisk;
+uniform float uUseCam;
+uniform float uMirror;
+uniform sampler2D uCam;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash(i);
+  float b = hash(i + vec2(1.0, 0.0));
+  float c = hash(i + vec2(0.0, 1.0));
+  float d = hash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    v += a * noise(p);
+    p *= 2.04;
+    a *= 0.5;
+  }
+  return v;
+}
+
+vec3 starfield(vec2 uv) {
+  vec2 p = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0) * 3.0;
+  vec3 col = vec3(0.012, 0.016, 0.032);
+
+  // Subtle nebula band
+  float neb = fbm(p * 0.9 + vec2(uTime * 0.01, -uTime * 0.008));
+  float band = exp(-pow(p.y * 0.75 + p.x * 0.25, 2.0) * 1.4);
+  col += band * mix(vec3(0.06, 0.14, 0.24), vec3(0.28, 0.14, 0.09), neb) * (0.45 + 0.9 * neb);
+
+  // Multi-layer stars
+  for (int layer = 0; layer < 2; layer++) {
+    float scale = layer == 0 ? 46.0 : 88.0;
+    vec2 sp = uv * vec2(uRes.x / uRes.y, 1.0) * scale;
+    vec2 id = floor(sp);
+    vec2 f = fract(sp) - 0.5;
+    float h = hash(id + float(layer) * 17.3);
+    if (h > 0.962) {
+      vec2 off = (vec2(hash(id + 1.7), hash(id + 9.2)) - 0.5) * 0.65;
+      float d = length(f - off);
+      float tw = 0.72 + 0.28 * sin(uTime * (2.0 + h * 4.0) + h * 50.0);
+      float star = smoothstep(0.11, 0.0, d) * tw;
+      vec3 scol = mix(vec3(0.75, 0.88, 1.0), vec3(1.0, 0.85, 0.65), hash(id + 3.1));
+      col += scol * star * (layer == 0 ? 1.55 : 0.95);
+    }
+  }
+  return col;
+}
+
+vec2 lensOffset(vec2 p, vec2 h, float mass, out float rOut, out float ringGlow) {
+  vec2 d = p - h;
+  float r = length(d) + 0.0001;
+  rOut = r;
+  // Einstein ring radius scales with sqrt(mass)
+  float rs = mass * 0.115;
+  float deflect = (rs * rs) / (r + 0.015);
+  ringGlow = exp(-pow((r - rs * 1.18) / (0.016 + mass * 0.018), 2.0));
+  return -normalize(d) * deflect * 1.65;
+}
+
+void main() {
+  float aspect = uRes.x / uRes.y;
+  vec2 p = (vUv - 0.5) * vec2(aspect, 1.0);
+  vec2 h1 = (uHole1 - 0.5) * vec2(aspect, 1.0);
+  vec2 h2 = (uHole2 - 0.5) * vec2(aspect, 1.0);
+
+  float r1, r2, g1, g2;
+  vec2 off1 = lensOffset(p, h1, uMass1, r1, g1);
+  vec2 off2 = uMass2 > 0.01 ? lensOffset(p, h2, uMass2, r2, g2) : vec2(0.0);
+
+  vec2 totalOff = off1 + off2;
+  // Slight chromatic dispersion around the Einstein ring
+  vec2 uvR = vUv + totalOff * 1.03 / vec2(aspect, 1.0);
+  vec2 uvG = vUv + totalOff * 1.00 / vec2(aspect, 1.0);
+  vec2 uvB = vUv + totalOff * 0.97 / vec2(aspect, 1.0);
+
+  vec3 bg;
+  if (uUseCam > 0.5) {
+    vec2 cR = uMirror > 0.5 ? vec2(1.0 - uvR.x, uvR.y) : uvR;
+    vec2 cG = uMirror > 0.5 ? vec2(1.0 - uvG.x, uvG.y) : uvG;
+    vec2 cB = uMirror > 0.5 ? vec2(1.0 - uvB.x, uvB.y) : uvB;
+    bg.r = texture2D(uCam, clamp(cR, 0.002, 0.998)).r;
+    bg.g = texture2D(uCam, clamp(cG, 0.002, 0.998)).g;
+    bg.b = texture2D(uCam, clamp(cB, 0.002, 0.998)).b;
+    // Cool cinematic grade so golden Einstein ring pops
+    bg = mix(bg, bg * vec3(0.92, 0.98, 1.08), 0.35);
+  } else {
+    bg.r = starfield(uvR).r;
+    bg.g = starfield(uvG).g;
+    bg.b = starfield(uvB).b;
+  }
+
+  vec3 col = bg;
+
+  // Accretion disk glow + photon ring for Hole 1
+  float rs1 = uMass1 * 0.115;
+  float ang1 = atan(p.y - h1.y, p.x - h1.x);
+  float swirl1 = fbm(vec2(ang1 * 3.0 + uTime * 1.6, r1 * 14.0 - uTime * 0.7));
+  float diskShape1 = exp(-pow((p.y - h1.y) / (0.018 + rs1 * 0.22), 2.0)) *
+                     smoothstep(rs1 * 0.9, rs1 * 1.45, r1) *
+                     smoothstep(rs1 * 4.2, rs1 * 1.4, r1);
+  vec3 gold = vec3(1.0, 0.76, 0.42);
+  vec3 whiteHot = vec3(1.0, 0.96, 0.88);
+  vec3 blueRim = vec3(0.48, 0.88, 1.0);
+
+  col += mix(gold, whiteHot, swirl1) * g1 * (0.65 + 1.15 * uDisk);
+  col += mix(gold, blueRim, 0.35) * diskShape1 * (0.7 + 1.3 * swirl1) * uDisk;
+
+  // Event horizon shadow 1
+  float shadow1 = smoothstep(rs1 * 0.98, rs1 * 0.76, r1);
+  col *= (1.0 - shadow1);
+
+  // Secondary hole (when active / two hands detected)
+  if (uMass2 > 0.01) {
+    float rs2 = uMass2 * 0.115;
+    float ang2 = atan(p.y - h2.y, p.x - h2.x);
+    float swirl2 = fbm(vec2(ang2 * 3.0 - uTime * 1.8, r2 * 14.0));
+    float diskShape2 = exp(-pow((p.y - h2.y) / (0.018 + rs2 * 0.22), 2.0)) *
+                       smoothstep(rs2 * 0.9, rs2 * 1.45, r2) *
+                       smoothstep(rs2 * 4.2, rs2 * 1.4, r2);
+    col += mix(blueRim, whiteHot, swirl2) * g2 * (0.55 + 1.0 * uDisk);
+    col += mix(blueRim, gold, 0.35) * diskShape2 * (0.7 + 1.2 * swirl2) * uDisk;
+    float shadow2 = smoothstep(rs2 * 0.98, rs2 * 0.76, r2);
+    col *= (1.0 - shadow2);
+  }
+
+  // Subtle vignette
+  float vig = smoothstep(1.15, 0.25, length(vUv - 0.5));
+  col *= mix(0.68, 1.0, vig);
+
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    console.error(gl.getShaderInfoLog(s));
+  }
+  return s;
+}
+
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+const quad = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+const aPos = gl.getAttribLocation(prog, 'aPos');
+gl.enableVertexAttribArray(aPos);
+gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+const uRes = gl.getUniformLocation(prog, 'uRes');
+const uTime = gl.getUniformLocation(prog, 'uTime');
+const uHole1 = gl.getUniformLocation(prog, 'uHole1');
+const uHole2 = gl.getUniformLocation(prog, 'uHole2');
+const uMass1 = gl.getUniformLocation(prog, 'uMass1');
+const uMass2 = gl.getUniformLocation(prog, 'uMass2');
+const uDisk = gl.getUniformLocation(prog, 'uDisk');
+const uUseCam = gl.getUniformLocation(prog, 'uUseCam');
+const uMirror = gl.getUniformLocation(prog, 'uMirror');
+const uCam = gl.getUniformLocation(prog, 'uCam');
+
+const camTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, camTex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+// --- State ---
+let hole1 = { x: 0.5, y: 0.5 }, target1 = { x: 0.5, y: 0.5 };
+let hole2 = { x: 0.72, y: 0.5 }, target2 = { x: 0.72, y: 0.5 };
+let baseMass = 0.65;
+let mass1 = 0.65, targetMass1 = 0.65;
+let mass2 = 0.0, targetMass2 = 0.0;
+let diskAmt = 0.72;
+let useCamBg = false;
+let twinMode = false;
+let facingMode = 'user';
+let handMode = false;
+let stream = null;
+let tracker = null;
+let trackingBusy = false;
+let handRaf = 0;
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+  canvas.width = Math.floor(innerWidth * dpr);
+  canvas.height = Math.floor(innerHeight * dpr);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+addEventListener('resize', resize);
+resize();
+
+// Pointer / Touch controls
+let dragging = false;
+function setPtrHole(x, y) {
+  target1.x = x / innerWidth;
+  target1.y = 1.0 - y / innerHeight;
+  if (twinMode) {
+    target2.x = 1.0 - target1.x;
+    target2.y = 1.0 - target1.y;
+  }
+}
+canvas.addEventListener('pointerdown', e => {
+  if (e.target.closest('button,.sliders')) return;
+  dragging = true;
+  setPtrHole(e.clientX, e.clientY);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!handMode && dragging) setPtrHole(e.clientX, e.clientY);
+});
+addEventListener('pointerup', () => dragging = false);
+
+// UI Controls
+$('#mass').oninput = e => {
+  baseMass = e.target.value / 100;
+  targetMass1 = baseMass;
+  if (twinMode) targetMass2 = baseMass * 0.85;
+};
+$('#disk').oninput = e => {
+  diskAmt = e.target.value / 100;
+};
+
+$('#twinBtn').onclick = e => {
+  twinMode = !twinMode;
+  e.currentTarget.classList.toggle('active', twinMode);
+  targetMass2 = twinMode ? baseMass * 0.85 : 0.0;
+  toast(twinMode ? 'BINARY BLACK HOLE ACTIVE' : 'SINGLE SINGULARITY');
+};
+
+$('#bgBtn').onclick = e => {
+  if (!stream) {
+    toast('ENABLE CAMERA FIRST TO LENS LIVE VIDEO');
+    return;
+  }
+  useCamBg = !useCamBg;
+  e.currentTarget.classList.toggle('active', !useCamBg);
+  e.currentTarget.textContent = useCamBg ? '📹 LIVE LENS' : '🌌 STARFIELD';
+  $('#status').textContent = useCamBg ? 'LIVE CAM · LENSING' : 'DEEP SPACE · HANDS';
+};
+
+async function startStream() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
+    audio: false
+  });
+  video.srcObject = stream;
+  await video.play();
+}
+
+$('#flipBtn').onclick = async () => {
+  facingMode = facingMode === 'user' ? 'environment' : 'user';
+  if (handMode) {
+    try {
+      await startStream();
+      toast(facingMode === 'user' ? 'FRONT CAMERA' : 'REAR CAMERA');
+    } catch (err) {
+      console.error(err);
+      toast('COULD NOT SWITCH CAMERA');
+    }
+  } else {
+    toast('CAMERA SET TO ' + (facingMode === 'user' ? 'FRONT' : 'REAR'));
+  }
+};
+
+function drawPip(hands) {
+  if (pipCanvas.width !== video.videoWidth || pipCanvas.height !== video.videoHeight) {
+    pipCanvas.width = video.videoWidth || 320;
+    pipCanvas.height = video.videoHeight || 240;
+  }
+  pipCtx.drawImage(video, 0, 0, pipCanvas.width, pipCanvas.height);
+  for (const l of hands) {
+    pipCtx.fillStyle = '#f4c98a';
+    for (const idx of [4, 8]) {
+      pipCtx.beginPath();
+      pipCtx.arc(l[idx].x * pipCanvas.width, l[idx].y * pipCanvas.height, 6, 0, Math.PI * 2);
+      pipCtx.fill();
+    }
+  }
+}
+
+function handLoop() {
+  if (!handMode || !tracker) return;
+  handRaf = requestAnimationFrame(handLoop);
+  if (video.readyState < 2 || trackingBusy) return;
+  trackingBusy = true;
+  try {
+    const res = tracker.detectForVideo(video, performance.now());
+    const hands = res.landmarks || [];
+    drawPip(hands);
+
+    if (hands.length >= 1) {
+      const h1 = hands[0];
+      const mx1 = (h1[4].x + h1[8].x) * 0.5;
+      const my1 = (h1[4].y + h1[8].y) * 0.5;
+      const pinch1 = Math.hypot(h1[4].x - h1[8].x, h1[4].y - h1[8].y);
+      target1.x = facingMode === 'user' ? (1.0 - mx1) : mx1;
+      target1.y = 1.0 - my1;
+      // Smaller pinch distance = stronger, heavier gravity well
+      const strength = Math.max(0.28, Math.min(1.55, 0.28 / Math.max(0.035, pinch1 * 3.1)));
+      targetMass1 = baseMass * (0.65 + strength * 0.9);
+      $('#hint').textContent = hands.length >= 2
+        ? 'BINARY SINGULARITY · MOVE BOTH HANDS APART'
+        : 'PINCH CLOSER TO INCREASE GRAVITY · SPREAD TO RELEASE';
+    }
+    if (hands.length >= 2) {
+      const h2 = hands[1];
+      const mx2 = (h2[4].x + h2[8].x) * 0.5;
+      const my2 = (h2[4].y + h2[8].y) * 0.5;
+      target2.x = facingMode === 'user' ? (1.0 - mx2) : mx2;
+      target2.y = 1.0 - my2;
+      targetMass2 = baseMass * 0.9;
+    } else if (!twinMode) {
+      targetMass2 = 0.0;
+    }
+  } catch (e) {
+    console.warn(e);
+  } finally {
+    trackingBusy = false;
+  }
+}
+
+async function createTracker(vision, files) {
+  const modelUrl = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+  try {
+    return await vision.HandLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+      runningMode: 'VIDEO',
+      numHands: 2
+    });
+  } catch {
+    return await vision.HandLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+      runningMode: 'VIDEO',
+      numHands: 2
+    });
+  }
+}
+
+$('#camBtn').onclick = async () => {
+  const btn = $('#camBtn');
+  if (handMode) {
+    handMode = false;
+    useCamBg = false;
+    cancelAnimationFrame(handRaf);
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    $('#camPip').style.display = 'none';
+    $('#dot').classList.remove('live', 'warn');
+    $('#status').textContent = 'DEEP SPACE · TOUCH';
+    $('#bgBtn').classList.add('active');
+    $('#bgBtn').textContent = '🌌 STARFIELD';
+    btn.textContent = '◎ ENABLE HAND + LENS';
+    return;
+  }
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $('#dot').classList.add('warn');
+    $('#status').textContent = 'REQUIRES HTTPS';
+    toast('OPEN VIA HTTPS / GITHUB PAGES');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'STARTING CAMERA…';
+  try {
+    await startStream();
+    if (!tracker) {
+      btn.textContent = 'LOADING MODEL…';
+      const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14');
+      const files = await vision.FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+      );
+      tracker = await createTracker(vision, files);
+    }
+    handMode = true;
+    useCamBg = true;
+    $('#camPip').style.display = 'block';
+    $('#dot').classList.remove('warn');
+    $('#dot').classList.add('live');
+    $('#status').textContent = 'LIVE CAM · LENSING';
+    $('#bgBtn').classList.remove('active');
+    $('#bgBtn').textContent = '📹 LIVE LENS';
+    btn.textContent = '■ STOP CAMERA';
+    btn.disabled = false;
+    toast('PINCH TO BEND SPACETIME');
+    handLoop();
+  } catch (err) {
+    console.error(err);
+    $('#dot').classList.add('warn');
+    $('#status').textContent = 'CAMERA UNAVAILABLE';
+    btn.disabled = false;
+    btn.textContent = 'RETRY CAMERA';
+    toast('CHECK CAMERA PERMISSION');
+  }
+};
+
+// Render Loop
+const start = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const t = (now - start) * 0.001;
+
+  // Smooth spring-like interpolation
+  hole1.x += (target1.x - hole1.x) * 0.18;
+  hole1.y += (target1.y - hole1.y) * 0.18;
+  hole2.x += (target2.x - hole2.x) * 0.18;
+  hole2.y += (target2.y - hole2.y) * 0.18;
+  mass1 += (targetMass1 - mass1) * 0.12;
+  mass2 += (targetMass2 - mass2) * 0.12;
+
+  if (useCamBg && video.readyState >= 2) {
+    gl.bindTexture(gl.TEXTURE_2D, camTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+  }
+
+  gl.uniform2f(uRes, canvas.width, canvas.height);
+  gl.uniform1f(uTime, t);
+  gl.uniform2f(uHole1, hole1.x, hole1.y);
+  gl.uniform2f(uHole2, hole2.x, hole2.y);
+  gl.uniform1f(uMass1, mass1);
+  gl.uniform1f(uMass2, mass2);
+  gl.uniform1f(uDisk, diskAmt);
+  gl.uniform1f(uUseCam, useCamBg ? 1.0 : 0.0);
+  gl.uniform1f(uMirror, facingMode === 'user' ? 1.0 : 0.0);
+  gl.uniform1i(uCam, 0);
+
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
